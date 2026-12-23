@@ -57,7 +57,12 @@ dialog small { color:var(--dempet); }
   td.tom { display:block; } td.tom::before { content:none; }
 }
 .person { border-top:1px solid var(--linje); padding:14px 0; overflow-wrap:anywhere; } .person p { font-size:.88rem; color:var(--dempet); } .person .rad { margin-top:10px; justify-content:flex-start; }
-#tliste { margin-top:14px; }
+#tliste,#sliste { margin-top:14px; }
+.valg { margin-top:18px; display:grid; gap:4px; } .valg button { width:100%; } .valg small { margin-bottom:10px; } #binfo { margin-top:10px; } #binfo.feil { color:#9c2f12; }
+#ordre { border-left:4px solid var(--aksent); } #ordre .rad { margin-top:12px; }
+#tegn { display:block; width:100%; height:150px; border:1px solid var(--linje); border-radius:6px; background:#fff; touch-action:none; } #tegnboks { margin-top:12px; }
+#sgknapp { white-space:nowrap; min-height:36px; margin-left:12px; padding:4px 12px; }
+@media (max-width:760px) { #sgknapp { margin-left:0; } }
 </style>
 </head>
 <body>
@@ -66,6 +71,7 @@ dialog small { color:var(--dempet); }
   <h1>Romerike Dynamiske Sportsskyttere</h1><p>Organisert treningslogg</p>
   <div id="logginn" class="google" inert></div>
   <button id="sok" disabled>Ønsker du tilgang?</button>
+  <button id="faalogg">Få loggen min på e-post</button>
   <p id="melding" role="status"></p>
 </div></div>
 
@@ -78,13 +84,30 @@ dialog small { color:var(--dempet); }
   <div class="rad"><button id="savbryt">Avbryt</button></div>
 </dialog>
 
+<dialog id="bdialog" aria-labelledby="btittel">
+  <h2 id="btittel">Få loggen min på e-post</h2>
+  <p>PDF-en sendes til e-postadressen du bruker når du registrerer treninger. Du trenger ikke logge inn.</p>
+  <label>E-postadresse<input id="bepost" type="email" autocomplete="email" maxlength="120"></label>
+  <label>Hva trenger du?<select id="btype"><option value="alle">Hele loggen</option><option value="hand">Håndvåpensøknad (siste 6 måneder)</option><option value="rifle">Riflesøknad (siste 2 år)</option></select></label>
+  <div class="valg">
+    <button id="busignert" class="hoved">Send meg loggen nå</button><small>Usignert, kommer med en gang.</small>
+    <button id="bsignert">Be om signert logg</button><small>Til søknad. Kommer når klubben har kontrollert og signert.</small>
+  </div>
+  <p id="binfo" role="status"></p>
+  <div class="rad"><button id="blukk">Lukk</button></div>
+</dialog>
+
 <div id="app" hidden>
 <header>
   <div id="logo">RDS</div>
   <div><h1 id="klubb">Romerike Dynamiske Sportsskyttere</h1><p>Organisert treningslogg</p></div>
-  <span id="bruker"><span id="epost"></span><button id="tknapp" hidden>Tilganger</button><button id="loggut">Logg ut</button></span>
+  <span id="bruker"><span id="epost"></span><button id="sgknapp" hidden>Til signering</button><button id="tknapp" hidden>Tilganger</button><button id="loggut">Logg ut</button></span>
 </header>
 <main>
+  <section class="panel" id="ordre" hidden>
+    <strong id="otittel"></strong><p id="oinfo"></p>
+    <div class="rad"><button id="osend" class="hoved">Signer og send</button><button id="oavslaa">Avslå</button><button id="olukk">Avbryt</button></div>
+  </section>
   <section class="panel">
     <div class="rad" id="soknad">
       <button data-type="alle" aria-pressed="true">Vis alle</button>
@@ -92,7 +115,7 @@ dialog small { color:var(--dempet); }
       <button data-type="rifle" aria-pressed="false">Riflesøknad</button>
     </div>
     <p id="vinfo" hidden></p>
-    <div class="felter">
+    <div class="felter" id="felter">
       <label>Skytter<input id="navn" type="search" placeholder="Fornavn eller etternavn"></label>
       <label>Skytebane<select id="bane"><option value="">Alle baner</option></select></label>
       <label>Våpentype<select id="vaapen"><option value="">Alle våpen</option></select></label>
@@ -120,9 +143,17 @@ dialog small { color:var(--dempet); }
   <label>Telefon<input id="gtlf" type="tel"></label>
   <label>E-post<input id="gepost" type="email"></label>
   <label>Dato<input id="gdato" type="date"></label>
-  <label>Bilde av egen signatur (valgfritt)<input id="gbilde" type="file" accept="image/png,image/jpeg,image/webp"></label>
+  <div id="tegnboks" hidden><span>Skriv signaturen din med fingeren</span><canvas id="tegn" aria-label="Signaturfelt"></canvas><button id="tvisk" type="button">Visk ut</button></div>
+  <label><span id="gbildetekst">Bilde av egen signatur (valgfritt)</span><input id="gbilde" type="file" accept="image/png,image/jpeg,image/webp"></label>
   <small>Bildet brukes bare i denne PDF-en og lagres ikke.</small>
   <div class="rad"><button id="avbryt">Avbryt</button><button id="lag" class="hoved">Lag PDF</button></div>
+</dialog>
+
+<dialog id="sgdialog" aria-labelledby="sgtittel">
+  <h2 id="sgtittel">Til signering</h2>
+  <p id="sinfo" role="status"></p>
+  <div id="sliste"></div>
+  <div class="rad"><button id="slukk">Lukk</button></div>
 </dialog>
 
 <dialog id="tdialog" aria-labelledby="ttittel">
@@ -150,6 +181,7 @@ const SOKNAD = {
   hand:  { vaapen:['pistol','revolver','pcc'], dager:179 },
   rifle: { vaapen:['rifle'], dager:729 },
 };
+let ordre = null; // bestillingen som kontrolleres og signeres nå
 let data = { rader:[], godkjennere:[], klubb:'', kortnavn:'RDS' }, vist = [], type = 'alle';
 
 const iso = d => d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0');
@@ -169,6 +201,7 @@ function motta(svar) {
   $('epost').textContent = data.bruker;
   $('tknapp').hidden = !data.admin;
   if (data.admin) tilgang().catch(console.error);
+  bestillinger().catch(console.error);
   synlige = FELT.filter(([f]) => f === 'dato' || !data.kolonner || data.kolonner.includes(f));
   tegnHode();
   const har = f => synlige.some(k => k[0] === f);
@@ -182,7 +215,7 @@ function motta(svar) {
 }
 function filtrer() {
   const navn = $('navn').value.trim().toLowerCase(), fra = $('fra').value, til = $('til').value, s = SOKNAD[type];
-  vist = data.rader.filter(r =>
+  vist = (ordre ? ordre.rader : data.rader).filter(r =>
     (!navn || (r.fornavn + ' ' + r.etternavn).toLowerCase().includes(navn)) &&
     (!$('bane').value || r.bane === $('bane').value) &&
     (!$('vaapen').value || r.vaapen === $('vaapen').value) &&
@@ -192,10 +225,11 @@ function filtrer() {
   vist.forEach(r => {
     const tr = kropp.insertRow();
     synlige.forEach(([f, t]) => { const td = tr.insertCell(); td.dataset.navn = t; const sp = document.createElement('span'); sp.textContent = verdi(r, f); td.append(sp); });
+    if (ordre) { const b = document.createElement('button'); b.textContent = 'Ta ut'; b.onclick = () => { ordre.rader = ordre.rader.filter(x => x !== r); filtrer(); }; tr.insertCell().append(b); }
   });
   if (!vist.length) { const td = kropp.insertRow().insertCell(); td.colSpan = synlige.length; td.className = 'tom'; td.textContent = 'Ingen registreringer passer filteret.'; }
-  $('treff').textContent = 'Viser ' + vist.length + ' av ' + data.rader.length + ' registreringer';
-  $('aapne').disabled = !vist.length;
+  $('treff').textContent = 'Viser ' + vist.length + ' av ' + (ordre ? ordre.rader : data.rader).length + ' registreringer';
+  $('aapne').disabled = $('osend').disabled = !vist.length;
   // Treninger registrert før skjemaet spurte om våpen, tas med i søknader, men må kontrolleres.
   const uten = s ? vist.filter(r => !r.vaapen).length : 0;
   $('vinfo').hidden = !uten;
@@ -215,7 +249,23 @@ function settType(t) {
 document.querySelectorAll('#soknad button').forEach(b => b.onclick = () => settType(b.dataset.type));
 ['navn','bane','vaapen','fra','til'].forEach(id => $(id).addEventListener('input', filtrer));
 $('nullstill').onclick = () => { ['navn','bane','vaapen'].forEach(id => $(id).value = ''); settType('alle'); };
-$('aapne').onclick = () => { $('gdato').value = iso(new Date()); $('dialog').showModal(); };
+function aapnePdf() {
+  $('gdato').value = iso(new Date());
+  $('dtittel').textContent = $('lag').textContent = ordre ? 'Signer og send' : 'Last ned PDF';
+  $('tegnboks').hidden = !ordre; $('gbildetekst').textContent = ordre ? 'Eller velg et bilde av signaturen' : 'Bilde av egen signatur (valgfritt)';
+  $('dialog').showModal();
+  if (ordre) viskUt();
+}
+$('aapne').onclick = $('osend').onclick = aapnePdf;
+
+// Signatur med finger eller mus
+const flate = $('tegn'), penn = flate.getContext('2d');
+let strek = false;
+function viskUt() { flate.width = flate.clientWidth * 2; flate.height = flate.clientHeight * 2; penn.lineWidth = 5; penn.lineCap = penn.lineJoin = 'round'; penn.strokeStyle = '#111d4a'; strek = false; }
+const punkt = e => [e.offsetX * 2, e.offsetY * 2];
+flate.onpointerdown = e => { flate.setPointerCapture(e.pointerId); penn.beginPath(); penn.moveTo(...punkt(e)); };
+flate.onpointermove = e => { if (!flate.hasPointerCapture(e.pointerId)) return; penn.lineTo(...punkt(e)); penn.stroke(); strek = true; };
+$('tvisk').onclick = viskUt;
 $('avbryt').onclick = () => $('dialog').close();
 $('godkjenner').onchange = e => {
   const g = data.godkjennere[e.target.value] || { navn:'', rolle:'', tlf:'', epost:'' };
@@ -244,9 +294,10 @@ async function signatur(fil) {
 
 $('lag').onclick = async () => {
   if (!$('gnavn').value.trim()) { alert('Fyll inn navn på godkjenner.'); $('gnavn').focus(); return; }
+  if (ordre && !strek && !$('gbilde').files.length) { alert('Skriv signaturen i feltet, eller velg et bilde av den.'); return; }
   $('lag').disabled = true;
   try {
-    const fil = $('gbilde').files[0], sign = fil ? await signatur(fil) : null;
+    const fil = $('gbilde').files[0], sign = fil ? await signatur(fil) : ordre ? { png: flate.toDataURL('image/png'), b: flate.width, h: flate.height } : null;
     const doc = new window.jspdf.jsPDF({ orientation:'landscape', unit:'mm', format:'a4' });
     const B = doc.internal.pageSize.getWidth(), H = doc.internal.pageSize.getHeight();
     if (LOGO) { const p = doc.getImageProperties(LOGO), k = Math.min(24/p.width, 24/p.height); doc.addImage(LOGO, 14, 8, p.width*k, p.height*k); }
@@ -270,10 +321,15 @@ $('lag').onclick = async () => {
       doc.text('Skrevet ut ' + new Date().toLocaleString('nb-NO'), 14, H-8);
       doc.text('Side ' + i + ' av ' + n, B-14, H-8, { align:'right' });
     }
+    if (ordre) {
+      $('lag').textContent = 'Sender …';
+      await svarOrdre(doc.output('datauristring').split(',')[1]);
+      return;
+    }
     doc.save(data.kortnavn + '_treningslogg_' + iso(new Date()) + '.pdf');
     $('dialog').close();
-  } catch (e) { console.error(e); alert('PDF-en kunne ikke lages: ' + e.message); }
-  finally { $('lag').disabled = false; }
+  } catch (e) { console.error(e); alert(ordre ? 'Loggen ble ikke sendt. Prøv igjen.' : 'PDF-en kunne ikke lages: ' + e.message); }
+  finally { $('lag').disabled = false; $('lag').textContent = ordre ? 'Signer og send' : 'Last ned PDF'; }
 };
 
 // ── Pålogging ─────────────────────────────────────────────────
@@ -349,6 +405,70 @@ function sokTilgang(google) {
     else si(svar.status === 'Søkt' ? 'Forespørselen er registrert. Du kan logge inn når klubben har godkjent den.' : AVVIST, svar.status !== 'Søkt');
   });
 }
+
+// ── Få loggen på e-post (uten pålogging) ─────────────────────
+const bsi = (tekst, feil) => { $('binfo').textContent = tekst; $('binfo').className = feil ? 'feil' : ''; };
+$('faalogg').onclick = () => { bsi(''); $('bdialog').showModal(); };
+$('blukk').onclick = () => $('bdialog').close();
+async function bestill(signert) {
+  if (!$('bepost').value.trim() || !$('bepost').checkValidity()) { bsi('Skriv en gyldig e-postadresse.', true); $('bepost').focus(); return; }
+  $('busignert').disabled = $('bsignert').disabled = true; bsi('Sender bestillingen …');
+  try {
+    const res = await fetch(APPS_SCRIPT_URL, { method:'POST', headers:{ 'Content-Type':'text/plain;charset=utf-8' },
+      body: JSON.stringify({ handling:'bestill', epost:$('bepost').value.trim(), type:$('btype').value, signert }) });
+    const svar = await res.json();
+    if (svar.feil === 'FULLT') bsi('Det er sendt for mange e-poster i dag. Prøv igjen i morgen.', true);
+    else if (!svar.ok) throw new Error(svar.feil);
+    else bsi(signert ? 'Bestillingen er mottatt. Hvis adressen står i loggen, får du PDF-en når klubben har signert.'
+      : 'Hvis adressen står i loggen, får du PDF-en på e-post om kort tid. Sjekk også søppelpost.');
+  } catch (e) { console.error(e); bsi('Bestillingen gikk ikke gjennom. Prøv igjen.', true); }
+  $('busignert').disabled = $('bsignert').disabled = false;
+}
+$('busignert').onclick = () => bestill(false);
+$('bsignert').onclick = () => bestill(true);
+
+// ── Til signering (tjeneren avgjør hvem som får signere) ─────
+const TYPE = { alle:'Hele loggen', hand:'Håndvåpensøknad', rifle:'Riflesøknad' };
+async function bestillinger() {
+  const svar = await kall(auth.currentUser, { handling:'bestillinger' });
+  if (svar.feil === 'INGEN_TILGANG') return;
+  if (!svar.bestillinger) throw new Error(svar.feil);
+  const liste = svar.bestillinger;
+  $('sgknapp').hidden = false; $('sgknapp').textContent = 'Til signering' + (liste.length ? ' (' + liste.length + ')' : '');
+  $('sinfo').textContent = liste.length ? 'Kontroller treningene før du signerer.' : 'Ingen venter på signering.';
+  $('sliste').replaceChildren(...liste.map(o => {
+    const boks = document.createElement('div'), rad = document.createElement('div'), k = document.createElement('button'); boks.className = 'person'; rad.className = 'rad';
+    const linje = (tag, t) => { const e = document.createElement(tag); e.textContent = t; boks.append(e); };
+    linje('strong', o.navn); linje('p', o.epost); linje('p', TYPE[o.type] + ', ' + o.rader.length + (o.rader.length === 1 ? ' trening' : ' treninger') + ', bestilt ' + norsk(o.bestilt));
+    k.textContent = 'Kontroller'; k.className = 'hoved'; k.onclick = () => visOrdre(o); rad.append(k); boks.append(rad); return boks;
+  }));
+}
+function visOrdre(o) {
+  ordre = o && { ...o };
+  $('sgdialog').close();
+  ['navn','bane','vaapen'].forEach(id => $(id).value = '');
+  $('ordre').hidden = !o; ['aapne','soknad','felter','nullstill'].forEach(id => $(id).hidden = !!o);
+  if (o) { $('otittel').textContent = o.navn + ' – ' + TYPE[o.type]; $('oinfo').textContent = 'Sendes til ' + o.epost + '. Trykk «Ta ut» på treninger som ikke skal være med.'; }
+  settType(o ? o.type : 'alle'); scrollTo(0, 0);
+}
+async function svarOrdre(pdf) {
+  const svar = await kall(auth.currentUser, { handling:'svarBestilling', id:ordre.id, pdf });
+  if (!svar.ok && svar.feil !== 'ALLEREDE_BEHANDLET') throw new Error(svar.feil);
+  const til = ordre.epost;
+  if ($('dialog').open) $('dialog').close();
+  visOrdre(null);
+  alert(!svar.ok ? 'Bestillingen er allerede behandlet.' : pdf ? 'Signert logg er sendt til ' + til + '.' : 'Avslaget er sendt til ' + til + '.');
+  bestillinger().catch(console.error);
+}
+$('sgknapp').onclick = () => { $('sgdialog').showModal(); $('sinfo').textContent = 'Henter bestillinger …'; bestillinger().catch(e => { console.error(e); $('sinfo').textContent = 'Kunne ikke hente bestillingene. Prøv igjen.'; }); };
+$('slukk').onclick = () => $('sgdialog').close();
+$('olukk').onclick = () => visOrdre(null);
+$('oavslaa').onclick = async () => {
+  if (!confirm('Avslå bestillingen? Medlemmet får beskjed på e-post.')) return;
+  $('oavslaa').disabled = true;
+  try { await svarOrdre(); } catch (e) { console.error(e); alert('Avslaget ble ikke sendt. Prøv igjen.'); }
+  $('oavslaa').disabled = false;
+};
 
 // ── Tilganger (vises bare for klubbens konto; tjeneren kontrollerer det samme) ──
 async function tilgang(endring) {

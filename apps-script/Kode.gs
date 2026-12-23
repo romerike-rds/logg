@@ -19,12 +19,15 @@ const KONFIG = {
   KORTNAVN: 'RDS',
   TIDSSONE: 'Europe/Oslo',
   GODKJENNER_ARK: 'Godkjennere',
+  BESTILLING_ARK: 'Bestillinger',
+  EPOST_RESERVE: 10, // e-poster per døgn som holdes av til tilgang og signerte logger
 };
 
 // Kolonnene finnes via overskriften, så rekkefølgen i arket er fri.
 const KOLONNER = {
   tidsmerke:    /^(tidsmerke|tidsstempel|timestamp)/i,
   dato:         /^(dato|treningsdato)/i,
+  epost:        /^e-?post/i,
   fornavn:      /^fornavn/i,
   etternavn:    /^etternavn/i,
   treningsform: /^(treningsform|type trening)/i,
@@ -85,11 +88,14 @@ const STATUS = { SOKT: 'Søkt', GODKJENT: 'Godkjent', AVVIST: 'Avvist' };
 function doPost(e) {
   try {
     const inn = JSON.parse(e.postData.contents);
+    if (inn.handling === 'bestill') return svar_(bestill_(inn.epost, inn.type, inn.signert === true));
     const bruker = verifiser_(inn.token);
     if (inn.handling === 'sok') return svar_(sokOmTilgang_(bruker, inn.navn, inn.melding));
     const status = finnStatus_(hentTilgangsArk_(), bruker.epost).status;
     if (status !== STATUS.GODKJENT) return svar_({ feil: 'INGEN_TILGANG', status: status });
     if (inn.handling === 'tilgang') return svar_(styrTilgang_(bruker, inn.konto, inn.nyStatus));
+    if (inn.handling === 'bestillinger') return svar_(hentBestillinger_(bruker));
+    if (inn.handling === 'svarBestilling') return svar_(svarBestilling_(bruker, inn.id, inn.pdf));
     return svar_(hentTreningsdata_(bruker.epost));
   } catch (err) {
     console.error(err);
@@ -205,40 +211,15 @@ function styrTilgang_(bruker, konto, nyStatus) {
 
 function hentTreningsdata_(epost) {
   const bok = hentBok_();
-  const ark = finnLoggArk_(hentLoggBok_());
-  if (!ark) {
-    throw new Error('Fant ingen fane med kolonnene Tidsmerke, Fornavn og Etternavn.');
-  }
-  const verdier = ark.getDataRange().getValues();
-  const idx = finnKolonner_(verdier[0]);
-  const rader = verdier.slice(1)
-    .filter(r => r[idx.fornavn] || r[idx.etternavn])
-    .map(r => {
-      const felt = navn => idx[navn] === undefined ? '' : String(r[idx[navn]]).trim();
-      const treningsdato = idx.dato === undefined ? '' : r[idx.dato];
-      return {
-        dato:         isoDato_(treningsdato || r[idx.tidsmerke]),
-        fornavn:      felt('fornavn'),
-        etternavn:    felt('etternavn'),
-        treningsform: felt('treningsform'),
-        ansvarlig:    felt('ansvarlig'),
-        bane:         felt('bane'),
-        vaapen:       felt('vaapen'),
-        kaliber:      felt('kaliber'),
-        antallSkudd:  felt('antallSkudd'),
-        andreMomenter: felt('andreMomenter'),
-      };
-    })
-    .sort((a, b) => b.dato.localeCompare(a.dato));
-
+  const logg = lesLogg_();
   return {
     klubb: KONFIG.KLUBB,
     kortnavn: KONFIG.KORTNAVN,
     bruker: epost,
     admin: epost === KONFIG.KONTAKT,
     godkjennere: hentGodkjennere_(bok),
-    kolonner: Object.keys(idx),
-    rader: rader,
+    kolonner: logg.kolonner,
+    rader: logg.rader.map(utenEpost_),
   };
 }
 
@@ -296,4 +277,185 @@ function isoDato_(v) {
   if (no) return no[3] + '-' + no[2].padStart(2, '0') + '-' + no[1].padStart(2, '0');
   const iso = s.match(/\d{4}-\d{2}-\d{2}/);
   return iso ? iso[0] : '';
+}
+
+// ── Logg på e-post ───────────────────────────────────────────
+// Den som bestiller, er ikke pålogget. PDF-en går derfor bare til adressen som
+// står på treningene i loggen, og svaret røper aldri om adressen finnes der.
+const SOKNAD = {
+  alle:  { navn: 'Hele loggen' },
+  hand:  { navn: 'Håndvåpensøknad', vaapen: /pistol|revolver|pcc/i, dager: 179 },
+  rifle: { navn: 'Riflesøknad', vaapen: /rifle/i, dager: 729 },
+};
+const BESTILT = { VENTER: 'Venter', SENDT: 'Sendt', AVSLATT: 'Avslått' };
+
+function lesLogg_() {
+  const ark = finnLoggArk_(hentLoggBok_());
+  if (!ark) {
+    throw new Error('Fant ingen fane med kolonnene Tidsmerke, Fornavn og Etternavn.');
+  }
+  const verdier = ark.getDataRange().getValues();
+  const idx = finnKolonner_(verdier[0]);
+  const rader = verdier.slice(1)
+    .filter(r => r[idx.fornavn] || r[idx.etternavn])
+    .map(r => {
+      const felt = navn => idx[navn] === undefined ? '' : String(r[idx[navn]]).trim();
+      const treningsdato = idx.dato === undefined ? '' : r[idx.dato];
+      return {
+        dato:         isoDato_(treningsdato || r[idx.tidsmerke]),
+        epost:        felt('epost').toLowerCase(),
+        fornavn:      felt('fornavn'),
+        etternavn:    felt('etternavn'),
+        treningsform: felt('treningsform'),
+        ansvarlig:    felt('ansvarlig'),
+        bane:         felt('bane'),
+        vaapen:       felt('vaapen'),
+        kaliber:      felt('kaliber'),
+        antallSkudd:  felt('antallSkudd'),
+        andreMomenter: felt('andreMomenter'),
+      };
+    })
+    .sort((a, b) => b.dato.localeCompare(a.dato));
+
+  return { kolonner: Object.keys(idx).filter(k => k !== 'epost'), rader: rader };
+}
+
+function utenEpost_(r) {
+  const kopi = Object.assign({}, r);
+  delete kopi.epost;
+  return kopi;
+}
+
+function velgRader_(rader, epost, type) {
+  const s = SOKNAD[type];
+  const fra = s.dager ? Utilities.formatDate(new Date(Date.now() - s.dager * 864e5), KONFIG.TIDSSONE, 'yyyy-MM-dd') : '';
+  return rader.filter(r => r.epost === epost && r.dato >= fra && (!s.vaapen || !r.vaapen || s.vaapen.test(r.vaapen)));
+}
+
+function bestill_(epost, type, signert) {
+  const start = Date.now();
+  const adr = String(epost || '').trim().toLowerCase();
+  if (adr.length > 120 || !/^[^\s@,;<>"]+@[^\s@,;<>"]+\.[^\s@,;<>"]+$/.test(adr) || !Object.prototype.hasOwnProperty.call(SOKNAD, type)) return { feil: 'UGYLDIG_BESTILLING' };
+  if (MailApp.getRemainingDailyQuota() <= KONFIG.EPOST_RESERVE) return { feil: 'FULLT' };
+  try {
+    // Samme bestilling behandles høyst én gang i timen
+    const nokkel = 'best:' + Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, [adr, type, signert].join('|')));
+    const buffer = CacheService.getScriptCache();
+    if (!buffer.get(nokkel)) {
+      buffer.put(nokkel, '1', 3600);
+      const rader = velgRader_(lesLogg_().rader, adr, type);
+      if (rader.length) {
+        if (signert) registrerBestilling_(adr, rader[0].fornavn + ' ' + rader[0].etternavn, type);
+        else sendLogg_(adr, type, lagPdf_(rader, type), 'Loggen er ikke signert. Trenger du den til en søknad, kan du be om signert logg på nettsiden.');
+      }
+    }
+  } catch (err) {
+    console.error(err); // vises ikke utad, for da ville svaret røpe at adressen finnes
+  }
+  Utilities.sleep(Math.max(0, 9000 - (Date.now() - start))); // lik svartid enten adressen finnes eller ikke
+  return { ok: true };
+}
+
+function bestillingsArk_() {
+  const bok = hentBok_();
+  let ark = bok.getSheetByName(KONFIG.BESTILLING_ARK);
+  if (!ark) {
+    ark = bok.insertSheet(KONFIG.BESTILLING_ARK);
+    ark.appendRow(['Id', 'Bestilt', 'E-post', 'Navn', 'Type', 'Status', 'Behandlet av', 'Behandlet']);
+    ark.setFrozenRows(1);
+  }
+  return ark;
+}
+
+function registrerBestilling_(adr, navn, type) {
+  const lås = LockService.getScriptLock();
+  lås.waitLock(10000);
+  try {
+    const ark = bestillingsArk_();
+    if (ark.getDataRange().getValues().some(r => r[2] === adr && r[4] === type && r[5] === BESTILT.VENTER)) return;
+    ark.appendRow([Utilities.getUuid(), new Date(), adr, /^[=+\-@]/.test(navn) ? "'" + navn : navn, type, BESTILT.VENTER, '', '']);
+    SpreadsheetApp.flush();
+  } finally {
+    lås.releaseLock();
+  }
+  MailApp.sendEmail({
+    to: KONFIG.KONTAKT,
+    subject: KONFIG.KORTNAVN + ' treningslogg: logg til signering',
+    body: navn + ' ber om signert logg (' + SOKNAD[type].navn + ').\n\nLogg inn med ' + KONFIG.KONTAKT +
+      ' og trykk «Til signering».\n' + KONFIG.NETTSIDE,
+  });
+}
+
+// Signere kan klubbens konto og kontoer med e-post i fanen Godkjennere.
+function kanSignere_(epost) {
+  return epost === KONFIG.KONTAKT || hentGodkjennere_(hentBok_()).some(g => g.epost.trim().toLowerCase() === epost);
+}
+
+function hentBestillinger_(bruker) {
+  if (!kanSignere_(bruker.epost)) return { feil: 'INGEN_TILGANG' };
+  const venter = bestillingsArk_().getDataRange().getValues().slice(1).filter(r => r[5] === BESTILT.VENTER);
+  const rader = venter.length ? lesLogg_().rader : [];
+  return { bestillinger: venter.map(r => ({
+    id: r[0], bestilt: isoDato_(r[1]), epost: r[2], navn: r[3], type: r[4], rader: velgRader_(rader, r[2], r[4]).map(utenEpost_),
+  })) };
+}
+
+// Med pdf: send den signerte loggen. Uten pdf: avslå.
+function svarBestilling_(bruker, id, pdf) {
+  if (!kanSignere_(bruker.epost)) return { feil: 'INGEN_TILGANG' };
+  const lås = LockService.getScriptLock();
+  lås.waitLock(20000);
+  try {
+    const ark = bestillingsArk_();
+    const rader = ark.getDataRange().getValues();
+    const i = rader.findIndex((r, n) => n > 0 && r[0] === id && r[5] === BESTILT.VENTER);
+    if (i < 1) return { feil: 'ALLEREDE_BEHANDLET' };
+    const adr = rader[i][2], type = rader[i][4];
+    if (pdf) {
+      if (typeof pdf !== 'string' || pdf.length > 8e6 || pdf.indexOf('JVBERi0') !== 0) return { feil: 'UGYLDIG_PDF' };
+      sendLogg_(adr, type, Utilities.newBlob(Utilities.base64Decode(pdf), 'application/pdf'), 'Loggen er kontrollert og signert av klubben.');
+    } else {
+      MailApp.sendEmail({ to: adr, name: KONFIG.KLUBB, replyTo: KONFIG.KONTAKT, subject: KONFIG.KORTNAVN + ' treningslogg: ikke signert',
+        body: 'Hei!\n\nKlubben kunne ikke signere treningsloggen du ba om (' + SOKNAD[type].navn + '). Svar på denne e-posten hvis du har spørsmål.\n\nHilsen ' + KONFIG.KLUBB });
+    }
+    ark.getRange(i + 1, 6).setValue(pdf ? BESTILT.SENDT : BESTILT.AVSLATT);
+    ark.getRange(i + 1, 7).setValue(bruker.epost);
+    ark.getRange(i + 1, 8).setValue(new Date());
+    return { ok: true };
+  } finally {
+    lås.releaseLock();
+  }
+}
+
+function sendLogg_(adr, type, pdf, tekst) {
+  pdf.setName(KONFIG.KORTNAVN + '_treningslogg_' + isoDato_(new Date()) + '.pdf');
+  MailApp.sendEmail({
+    to: adr, name: KONFIG.KLUBB, replyTo: KONFIG.KONTAKT,
+    subject: KONFIG.KORTNAVN + ' treningslogg: ' + SOKNAD[type].navn,
+    body: 'Hei!\n\nHer er treningsloggen din fra ' + KONFIG.KLUBB + '.\n' + tekst +
+      '\n\nHar du ikke bedt om den, kan du se bort fra denne e-posten. Loggen sendes bare til adressen som er brukt i loggen.\n\nHilsen ' + KONFIG.KLUBB,
+    attachments: [pdf],
+  });
+}
+
+// Usignert PDF
+function lagPdf_(rader, type) {
+  const e = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const kol = [['dato', 'Dato'], ['fornavn', 'Fornavn'], ['etternavn', 'Etternavn'], ['ansvarlig', 'Ansvarlig'], ['bane', 'Skytebane'], ['vaapen', 'Våpen'], ['kaliber', 'Kaliber'], ['antallSkudd', 'Skudd']]
+    .filter(k => rader.some(r => r[k[0]]));
+  const verdi = (r, k) => k === 'dato' ? r.dato.split('-').reverse().join('.') : r[k];
+  const uten = SOKNAD[type].vaapen ? rader.filter(r => !r.vaapen).length : 0;
+  let logo = '';
+  try {
+    const treff = UrlFetchApp.fetch(KONFIG.NETTSIDE).getContentText().match(/const LOGO = '(data:image\/png;base64,[A-Za-z0-9+\/=]+)'/);
+    if (treff) logo = '<img src="' + treff[1] + '" height="80">';
+  } catch (err) { console.warn(err); } // PDF-en sendes uten logo
+  const html = '<html><head><meta charset="utf-8"><style>body{font-family:Arial,sans-serif;font-size:9pt}h1{font-size:15pt;margin:0}p{margin:4px 0}' +
+    'table{border-collapse:collapse;width:100%}th{background:#371615;color:#fff;text-align:left}th,td{padding:5px;border-bottom:1px solid #ccc}tr{page-break-inside:avoid}</style></head><body>' +
+    '<table><tr><td style="border:0;width:90px">' + logo + '</td><td style="border:0"><h1>Organisert treningslogg</h1><p>' + e(KONFIG.KLUBB) + '</p></td></tr></table>' +
+    '<p><b>IKKE SIGNERT</b> &ndash; ' + e(SOKNAD[type].navn) + ', ' + rader.length + (rader.length === 1 ? ' trening' : ' treninger') + ', skrevet ut ' + verdi({ dato: isoDato_(new Date()) }, 'dato') + '</p>' +
+    (uten ? '<p>' + uten + ' av ' + rader.length + ' mangler våpentype i loggen og er tatt med uansett.</p>' : '') +
+    '<table><thead><tr>' + kol.map(k => '<th>' + k[1] + '</th>').join('') + '</tr></thead><tbody>' +
+    rader.map(r => '<tr>' + kol.map(k => '<td>' + e(verdi(r, k[0])) + '</td>').join('') + '</tr>').join('') + '</tbody></table></body></html>';
+  return Utilities.newBlob(html, 'text/html', 'logg.html').getAs('application/pdf');
 }
