@@ -1,1 +1,37 @@
-# logg
+# RDS – Organisert treningslogg
+
+Forsiden er pålogging med Google (Firebase). Bare kontoer med status **Godkjent**
+i fanen «Tilgang» i regnearket får hentet data. Kontrollen skjer på serveren.
+
+| Fil | Hva |
+| --- | --- |
+| `index.html` | Pålogging, treningslogg og PDF |
+| `config.js` | Firebase-verdier og Apps Script-adresse |
+| `apps-script/Kode.gs` | Limes inn i Apps Script i regnearket |
+
+## 1. Firebase
+1. Gå til https://console.firebase.google.com og opprett et prosjekt. Google Analytics trengs ikke.
+2. **Authentication → Get started → Sign-in method → Google → Enable**. Velg e-post for brukerstøtte og lagre. Ikke slå på andre metoder.
+3. **Authentication → Settings → Authorized domains**: legg til `romerike-rds.github.io`.
+4. **Project settings → Your apps → Web (`</>`)**: registrer appen. Kopier `apiKey`, `authDomain`, `projectId` og `appId` til `config.js`.
+
+## 2. Regneark og Apps Script
+1. Åpne regnearket med treningsloggen, eller lag et tomt. Velg **Utvidelser → Apps Script**.
+2. Lim inn `Kode.gs`, og fyll inn `FIREBASE_API_KEY` og `FIREBASE_PROJECT_ID` øverst.
+3. Kjør `settOpp` og godkjenn tilgangene. Kontoen du bruker, blir første godkjente bruker.
+4. Fyll inn fanen «Godkjennere».
+5. **Distribuer → Ny distribusjon → Nettapp**. Kjør som: **Meg**. Tilgang: **Alle**.
+   («Alle» betyr bare at adressen kan kalles. Uten godkjent pålogging svarer den uten data.)
+6. Lim adressen som slutter på `/exec` inn i `config.js`.
+
+Ved senere endringer i `Kode.gs`: **Distribuer → Administrer distribusjoner → Rediger → Ny versjon**.
+
+## 3. GitHub Pages
+**Settings → Pages → Deploy from a branch → main / (root)**.
+
+## Gi og fjerne tilgang
+Forespørsler sendes til romerike@dssn.no og legges i fanen «Tilgang». Endre status til
+**Godkjent** for å slippe noen inn, eller **Avvist** for å stenge dem ute.
+Ikke del selve regnearket med andre enn dem som skal administrere det.
+
+Siden ligger på https://romerike-rds.github.io/logg/

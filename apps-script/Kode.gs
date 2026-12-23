@@ -1,0 +1,243 @@
+// =============================================================
+//  RDS Treningslogg – Kode.gs (tjeneren bak nettsiden)
+//  Pålogging: Firebase med Google. Hvem som slipper inn, styres av
+//  fanen «Tilgang» i regnearket. Ingen passord ligger i koden.
+// =============================================================
+
+const KONFIG = {
+  // Samme verdier som i config.js
+  FIREBASE_API_KEY: 'LIM_INN',
+  FIREBASE_PROJECT_ID: 'LIM_INN',
+  // Hit sendes forespørsler om tilgang
+  KONTAKT: 'romerike@dssn.no',
+  TILGANG_ARK: 'Tilgang',
+  MAKS_VENTENDE: 50, // stopper søppelforespørsler
+  // La stå tom når skriptet er opprettet inne i regnearket
+  // (Utvidelser -> Apps Script). Ellers: lim inn regnearkets ID.
+  ARK_ID: '',
+  KLUBB: 'Romerike Dynamiske Sportsskyttere',
+  KORTNAVN: 'RDS',
+  TIDSSONE: 'Europe/Oslo',
+  GODKJENNER_ARK: 'Godkjennere',
+};
+
+// Kolonnene finnes via overskriften, så rekkefølgen i arket er fri.
+const KOLONNER = {
+  tidsmerke:    /^(tidsmerke|tidsstempel|timestamp)/i,
+  dato:         /^(dato|treningsdato)/i,
+  fornavn:      /^fornavn/i,
+  etternavn:    /^etternavn/i,
+  treningsform: /^(treningsform|type trening)/i,
+  ansvarlig:    /^(ansvarlig|skytebaneleder|skyteleder|standplassleder)/i,
+  bane:         /^(skytebane|bane)(?!leder)/i,
+  vaapen:       /^(våpen|våpentype)/i,
+  kaliber:      /^kaliber/i,
+  antallSkudd:  /^(antall skudd|skudd)/i,
+};
+
+const STATUS = { SOKT: 'Søkt', GODKJENT: 'Godkjent', AVVIST: 'Avvist' };
+
+// Alle kall fra nettsiden kommer hit. Uten gyldig pålogging OG status
+// «Godkjent» i fanen Tilgang sendes ingen treningsdata ut.
+function doPost(e) {
+  try {
+    const inn = JSON.parse(e.postData.contents);
+    const bruker = verifiser_(inn.token);
+    if (inn.handling === 'sok') return svar_(sokOmTilgang_(bruker, inn.navn, inn.melding));
+    const status = finnStatus_(hentTilgangsArk_(), bruker.epost).status;
+    if (status !== STATUS.GODKJENT) return svar_({ feil: 'INGEN_TILGANG', status: status });
+    return svar_(hentTreningsdata_(bruker.epost));
+  } catch (err) {
+    console.error(err);
+    return svar_({ feil: err.message === 'UGYLDIG_PALOGGING' ? err.message : 'SERVERFEIL' });
+  }
+}
+
+function svar_(o) {
+  return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);
+}
+
+// Google kontrollerer signatur og utløp. Deretter kontrollerer vi at
+// påloggingen gjelder vårt prosjekt og er gjort med en Google-konto.
+function verifiser_(token) {
+  const ugyldig = () => new Error('UGYLDIG_PALOGGING');
+  if (typeof token !== 'string' || token.split('.').length !== 3) throw ugyldig();
+  const res = UrlFetchApp.fetch(
+    'https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=' + encodeURIComponent(KONFIG.FIREBASE_API_KEY),
+    { method: 'post', contentType: 'application/json', payload: JSON.stringify({ idToken: token }), muteHttpExceptions: true });
+  if (res.getResponseCode() !== 200) {
+    console.warn('Firebase avviste påloggingen: ' + res.getContentText().slice(0, 300));
+    throw ugyldig();
+  }
+  const konto = (JSON.parse(res.getContentText()).users || [])[0];
+  const krav = JSON.parse(Utilities.newBlob(Utilities.base64DecodeWebSafe(token.split('.')[1])).getDataAsString());
+  if (!konto || konto.disabled || krav.sub !== konto.localId ||
+      krav.aud !== KONFIG.FIREBASE_PROJECT_ID ||
+      krav.iss !== 'https://securetoken.google.com/' + KONFIG.FIREBASE_PROJECT_ID ||
+      !krav.firebase || krav.firebase.sign_in_provider !== 'google.com' ||
+      krav.email_verified !== true || !krav.email) throw ugyldig();
+  return { epost: krav.email.toLowerCase() };
+}
+
+function hentTilgangsArk_() {
+  const ark = hentBok_().getSheetByName(KONFIG.TILGANG_ARK);
+  if (!ark) throw new Error('Fanen Tilgang mangler. Kjør settOpp.');
+  return ark;
+}
+
+function finnStatus_(ark, epost) {
+  const rader = ark.getDataRange().getValues().slice(1);
+  const treff = rader.find(r => String(r[0]).trim().toLowerCase() === epost);
+  return { status: treff ? String(treff[2]).trim() : '', ventende: rader.filter(r => r[2] === STATUS.SOKT).length };
+}
+
+function sokOmTilgang_(bruker, navn, melding) {
+  // Fjern linjeskift, og hindre at teksten tolkes som formel i arket.
+  const rens = (t, maks) => String(t || '').replace(/\s+/g, ' ').trim().slice(0, maks);
+  const navnet = rens(navn, 80), teksten = rens(melding, 300);
+  if (!navnet) return { feil: 'MANGLER_NAVN' };
+  const lås = LockService.getScriptLock();
+  lås.waitLock(10000);
+  try {
+    const ark = hentTilgangsArk_();
+    const nå = finnStatus_(ark, bruker.epost);
+    if (nå.status) return { status: nå.status }; // én forespørsel per konto
+    if (nå.ventende >= KONFIG.MAKS_VENTENDE) return { feil: 'FULLT' };
+    const trygg = t => /^[=+\-@]/.test(t) ? "'" + t : t;
+    ark.appendRow([bruker.epost, trygg(navnet), STATUS.SOKT, new Date(), trygg(teksten)]);
+    SpreadsheetApp.flush();
+  } finally {
+    lås.releaseLock();
+  }
+  try {
+    MailApp.sendEmail({
+      to: KONFIG.KONTAKT,
+      replyTo: bruker.epost,
+      subject: KONFIG.KORTNAVN + ' treningslogg: forespørsel om tilgang',
+      body: 'Navn: ' + navnet + '\nGoogle-konto: ' + bruker.epost + '\nMelding: ' + (teksten || '-') +
+        '\n\nFor å gi tilgang: åpne fanen «' + KONFIG.TILGANG_ARK + '» og endre status til «' + STATUS.GODKJENT + '».\n' + hentBok_().getUrl(),
+    });
+  } catch (err) {
+    console.error(err); // forespørselen ligger uansett i arket
+    return { status: STATUS.SOKT, epostFeilet: true };
+  }
+  return { status: STATUS.SOKT };
+}
+
+function hentTreningsdata_(epost) {
+  const bok = hentBok_();
+  const ark = finnLoggArk_(bok);
+  if (!ark) {
+    throw new Error('Fant ingen fane med kolonnene Tidsmerke, Fornavn og Etternavn.');
+  }
+  const verdier = ark.getDataRange().getValues();
+  const idx = finnKolonner_(verdier[0]);
+  const rader = verdier.slice(1)
+    .filter(r => r[idx.fornavn] || r[idx.etternavn])
+    .map(r => {
+      const felt = navn => idx[navn] === undefined ? '' : String(r[idx[navn]]).trim();
+      const treningsdato = idx.dato === undefined ? '' : r[idx.dato];
+      return {
+        dato:         isoDato_(treningsdato || r[idx.tidsmerke]),
+        fornavn:      felt('fornavn'),
+        etternavn:    felt('etternavn'),
+        treningsform: felt('treningsform'),
+        ansvarlig:    felt('ansvarlig'),
+        bane:         felt('bane'),
+        vaapen:       felt('vaapen'),
+        kaliber:      felt('kaliber'),
+        antallSkudd:  felt('antallSkudd'),
+      };
+    })
+    .sort((a, b) => b.dato.localeCompare(a.dato));
+
+  return {
+    klubb: KONFIG.KLUBB,
+    kortnavn: KONFIG.KORTNAVN,
+    bruker: epost,
+    godkjennere: hentGodkjennere_(bok),
+    rader: rader,
+  };
+}
+
+// Kjøres ÉN gang fra editoren. Lager fanene «Tilgang» og
+// «Godkjennere», og et registreringsskjema dersom regnearket ikke allerede har en treningslogg.
+function settOpp() {
+  const bok = hentBok_();
+  if (!bok.getSheetByName(KONFIG.TILGANG_ARK)) {
+    const t = bok.insertSheet(KONFIG.TILGANG_ARK);
+    t.getRange(1, 1, 1, 5).setValues([['Google-konto', 'Navn', 'Status', 'Dato', 'Melding']]).setFontWeight('bold');
+    t.getRange('C2:C').setDataValidation(SpreadsheetApp.newDataValidation()
+      .requireValueInList([STATUS.SOKT, STATUS.GODKJENT, STATUS.AVVIST], true).build());
+    // Den som kjører oppsettet, får tilgang som første bruker.
+    t.getRange(2, 1, 1, 4).setValues([[Session.getEffectiveUser().getEmail(), 'Administrator', STATUS.GODKJENT, new Date()]]);
+    t.setFrozenRows(1);
+  }
+  if (!bok.getSheetByName(KONFIG.GODKJENNER_ARK)) {
+    const g = bok.insertSheet(KONFIG.GODKJENNER_ARK);
+    g.getRange(1, 1, 1, 4).setValues([['Rolle', 'Navn', 'Telefon', 'E-post']]).setFontWeight('bold');
+    g.getRange('C:C').setNumberFormat('@');
+    g.setFrozenRows(1);
+  }
+  if (finnLoggArk_(bok)) {
+    console.log('Fant eksisterende treningslogg. Nytt skjema er ikke laget.');
+    return;
+  }
+  const skjema = FormApp.create(KONFIG.KORTNAVN + ' – Organisert treningslogg');
+  const tekst = tittel => skjema.addTextItem().setTitle(tittel).setRequired(true);
+  skjema.addDateItem().setTitle('Dato for trening').setRequired(true);
+  tekst('Fornavn');
+  tekst('Etternavn');
+  skjema.addMultipleChoiceItem().setTitle('Treningsform').setRequired(true)
+    .setChoiceValues(['Organisert trening', 'Stevne', 'Kurs']).showOtherOption(true);
+  tekst('Ansvarlig skytebaneleder');
+  tekst('Skytebane');
+  skjema.addMultipleChoiceItem().setTitle('Våpen').setRequired(true)
+    .setChoiceValues(['Pistol', 'Revolver', 'PCC', 'Rifle', 'Hagle']);
+  tekst('Kaliber');
+  skjema.addTextItem().setTitle('Antall skudd').setRequired(true)
+    .setValidation(FormApp.createTextValidation().requireWholeNumber().build());
+  skjema.setDestination(FormApp.DestinationType.SPREADSHEET, bok.getId());
+  console.log('Skjema til medlemmene: ' + skjema.getPublishedUrl());
+}
+
+// ── Hjelpere ──────────────────────────────────────────────────
+function hentBok_() {
+  return KONFIG.ARK_ID ? SpreadsheetApp.openById(KONFIG.ARK_ID) : SpreadsheetApp.getActiveSpreadsheet();
+}
+
+function finnKolonner_(overskrifter) {
+  const idx = {};
+  Object.keys(KOLONNER).forEach(navn => {
+    const i = overskrifter.findIndex(o => KOLONNER[navn].test(String(o).trim()));
+    if (i !== -1) idx[navn] = i;
+  });
+  return idx;
+}
+
+function finnLoggArk_(bok) {
+  return bok.getSheets().find(ark => {
+    if (ark.getLastColumn() === 0) return false;
+    const idx = finnKolonner_(ark.getRange(1, 1, 1, ark.getLastColumn()).getValues()[0]);
+    return idx.tidsmerke !== undefined && idx.fornavn !== undefined && idx.etternavn !== undefined;
+  });
+}
+
+function hentGodkjennere_(bok) {
+  const ark = bok.getSheetByName(KONFIG.GODKJENNER_ARK);
+  if (!ark) return [];
+  return ark.getDataRange().getValues().slice(1)
+    .filter(r => r[1])
+    .map(r => ({ rolle: String(r[0]), navn: String(r[1]), tlf: String(r[2] || ''), epost: String(r[3] || '') }));
+}
+
+function isoDato_(v) {
+  if (Object.prototype.toString.call(v) === '[object Date]') {
+    return Utilities.formatDate(v, KONFIG.TIDSSONE, 'yyyy-MM-dd');
+  }
+  const s = String(v || '');
+  const no = s.match(/(\d{1,2})\.(\d{1,2})\.(\d{4})/);
+  if (no) return no[3] + '-' + no[2].padStart(2, '0') + '-' + no[1].padStart(2, '0');
+  const iso = s.match(/\d{4}-\d{2}-\d{2}/);
+  return iso ? iso[0] : '';
+}
