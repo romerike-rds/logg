@@ -35,4 +35,8 @@ og velg **Godkjenn**, **Avvis** eller **Fjern tilgang**. Bare klubbens konto (`K
 har knappen, og tjeneren avviser alle andre. Listen ligger i fanen «Tilgang» i regnearket.
 Ikke del selve regnearket med andre enn dem som skal administrere det.
 
+## Send loggen på e-post
+Innloggede velger én skytter, trykker **Last ned PDF** og så **Send på e-post**. Adressen hentes fra skytterens
+siste registrering i skjemaet. Navnene i menyen «Underskriver» ligger i fanen «Godkjennere».
+
 Siden ligger på https://romerike-rds.github.io/logg/
