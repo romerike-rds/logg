@@ -413,9 +413,8 @@ function svarBestilling_(bruker, id, pdf) {
     if (i < 1) return { feil: 'ALLEREDE_BEHANDLET' };
     const adr = rader[i][2], type = rader[i][4];
     if (pdf) {
-      const fil = pdfBlob_(pdf);
-      if (!fil) return { feil: 'UGYLDIG_PDF' };
-      sendLogg_(adr, type, fil, 'Loggen er kontrollert og signert av klubben.');
+      if (typeof pdf !== 'string' || pdf.length > 8e6 || pdf.indexOf('JVBERi0') !== 0) return { feil: 'UGYLDIG_PDF' };
+      sendLogg_(adr, type, Utilities.newBlob(Utilities.base64Decode(pdf), 'application/pdf'), 'Loggen er kontrollert og signert av klubben.');
     } else {
       MailApp.sendEmail({ to: adr, name: KONFIG.KLUBB, replyTo: KONFIG.KONTAKT, subject: KONFIG.KORTNAVN + ' treningslogg: ikke signert',
         body: 'Hei!\n\nKlubben kunne ikke signere treningsloggen du ba om (' + SOKNAD[type].navn + '). Svar på denne e-posten hvis du har spørsmål.\n\nHilsen ' + KONFIG.KLUBB });
@@ -427,11 +426,6 @@ function svarBestilling_(bruker, id, pdf) {
   } finally {
     lås.releaseLock();
   }
-}
-
-function pdfBlob_(pdf) {
-  if (typeof pdf !== 'string' || pdf.length > 8e6 || pdf.indexOf('JVBERi0') !== 0) return null;
-  return Utilities.newBlob(Utilities.base64Decode(pdf), 'application/pdf');
 }
 
 // «Send på e-post» ved siden av «Lag PDF». Adressen hentes fra skyttens siste
@@ -446,9 +440,8 @@ function sendTilSkytter_(navn, type, epost, pdf) {
   if (!ulike.length || adresser.includes('')) return { feil: 'MANGLER_EPOST' };
   if (!pdf) return { epost: ulike[0] };
   if (epost !== ulike[0]) return { feil: 'UGYLDIG_BESTILLING' };
-  const fil = pdfBlob_(pdf);
-  if (!fil) return { feil: 'UGYLDIG_PDF' };
-  sendLogg_(ulike[0], type, fil, 'Loggen er sendt fra klubben.');
+  if (typeof pdf !== 'string' || pdf.length > 8e6 || pdf.indexOf('JVBERi0') !== 0) return { feil: 'UGYLDIG_PDF' };
+  sendLogg_(ulike[0], type, Utilities.newBlob(Utilities.base64Decode(pdf), 'application/pdf'), 'Loggen er sendt fra klubben.');
   return { ok: true };
 }
 
