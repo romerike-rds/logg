@@ -87,7 +87,7 @@ dialog small { color:var(--dempet); }
       <button data-type="hand" aria-pressed="false">Håndvåpensøknad</button>
       <button data-type="rifle" aria-pressed="false">Riflesøknad</button>
     </div>
-    <p id="vinfo" hidden>Loggen har ikke våpentype. Søknadsknappene velger bare perioden, så kontroller våpentypen selv.</p>
+    <p id="vinfo" hidden></p>
     <div class="felter">
       <label>Skytter<input id="navn" type="search" placeholder="Fornavn eller etternavn"></label>
       <label>Skytebane<select id="bane"><option value="">Alle baner</option></select></label>
@@ -159,8 +159,7 @@ function motta(svar) {
   synlige = FELT.filter(([f]) => f === 'dato' || !data.kolonner || data.kolonner.includes(f));
   tegnHode();
   const har = f => synlige.some(k => k[0] === f);
-  $('bane').parentElement.hidden = !har('bane'); $('vaapen').parentElement.hidden = $('vinfo').hidden = true;
-  if (har('vaapen')) $('vaapen').parentElement.hidden = false; else $('vinfo').hidden = false;
+  $('bane').parentElement.hidden = !har('bane'); $('vaapen').parentElement.hidden = !har('vaapen');
   valg($('bane'), data.rader.map(r => r.bane));
   valg($('vaapen'), data.rader.map(r => r.vaapen));
   data.godkjennere.forEach((g, i) => $('godkjenner').add(new Option(g.rolle + ' – ' + g.navn, i)));
@@ -174,7 +173,7 @@ function filtrer() {
     (!navn || (r.fornavn + ' ' + r.etternavn).toLowerCase().includes(navn)) &&
     (!$('bane').value || r.bane === $('bane').value) &&
     (!$('vaapen').value || r.vaapen === $('vaapen').value) &&
-    (!s || !$('vinfo').hidden || s.vaapen.some(v => r.vaapen.toLowerCase().includes(v))) &&
+    (!s || !r.vaapen || s.vaapen.some(v => r.vaapen.toLowerCase().includes(v))) &&
     (!fra || (r.dato && r.dato >= fra)) && (!til || (r.dato && r.dato <= til)));
   const kropp = document.querySelector('tbody'); kropp.replaceChildren();
   vist.forEach(r => {
@@ -184,6 +183,10 @@ function filtrer() {
   if (!vist.length) { const td = kropp.insertRow().insertCell(); td.colSpan = synlige.length; td.className = 'tom'; td.textContent = 'Ingen registreringer passer filteret.'; }
   $('treff').textContent = 'Viser ' + vist.length + ' av ' + data.rader.length + ' registreringer';
   $('aapne').disabled = !vist.length;
+  // Treninger registrert før skjemaet spurte om våpen, tas med i søknader, men må kontrolleres.
+  const uten = s ? vist.filter(r => !r.vaapen).length : 0;
+  $('vinfo').hidden = !uten;
+  $('vinfo').textContent = uten + ' av ' + vist.length + ' treninger mangler våpentype. Kontroller dem selv før du signerer.';
 }
 
 function settType(t) {
