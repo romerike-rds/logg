@@ -1,10 +1,10 @@
 // Fylles ut én gang. Verdiene er adresser, ikke passord, og kan ligge åpent.
 // Tilgangen avgjøres på serveren (Kode.gs), aldri i denne filen.
 export const firebaseConfig = {
-  apiKey: 'LIM_INN',
-  authDomain: 'LIM_INN',
-  projectId: 'LIM_INN',
-  appId: 'LIM_INN',
+  apiKey: 'AIzaSyDTEfwH_ySy1rbS6RlVR8-djqP3j9xjLaY',
+  authDomain: 'logg-5c57b.firebaseapp.com',
+  projectId: 'logg-5c57b',
+  appId: '1:310354024642:web:c075e3b69b4a27ca20035b',
 };
 export const APPS_SCRIPT_URL = 'LIM_INN'; // slutter på /exec
 export const KONTAKT = 'romerike@dssn.no';

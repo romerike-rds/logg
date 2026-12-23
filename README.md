@@ -15,10 +15,10 @@ i fanen «Tilgang» i regnearket får hentet data. Kontrollen skjer på serveren
 3. **Authentication → Settings → Authorized domains**: legg til `romerike-rds.github.io`.
 4. **Project settings → Your apps → Web (`</>`)**: registrer appen. Kopier `apiKey`, `authDomain`, `projectId` og `appId` til `config.js`.
 
-## 2. Regneark og Apps Script
-1. Åpne regnearket med treningsloggen, eller lag et tomt. Velg **Utvidelser → Apps Script**.
-2. Lim inn `Kode.gs`, og fyll inn `FIREBASE_API_KEY` og `FIREBASE_PROJECT_ID` øverst.
-3. Kjør `settOpp` og godkjenn tilgangene. Kontoen du bruker, blir første godkjente bruker.
+## 2. Apps Script (tjeneren)
+1. Åpne https://script.google.com/create med klubbens Google-konto.
+2. Lim inn hele `apps-script/Kode.gs`. Finnes det alt et regneark med treningslogg, fyll inn `ARK_ID`.
+3. Kjør `settOpp` og godkjenn tilgangene. Den lager regneark, faner og skjema, og viser lenkene i loggen.
 4. Fyll inn fanen «Godkjennere».
 5. **Distribuer → Ny distribusjon → Nettapp**. Kjør som: **Meg**. Tilgang: **Alle**.
    («Alle» betyr bare at adressen kan kalles. Uten godkjent pålogging svarer den uten data.)

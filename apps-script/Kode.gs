@@ -6,14 +6,14 @@
 
 const KONFIG = {
   // Samme verdier som i config.js
-  FIREBASE_API_KEY: 'LIM_INN',
-  FIREBASE_PROJECT_ID: 'LIM_INN',
+  FIREBASE_API_KEY: 'AIzaSyDTEfwH_ySy1rbS6RlVR8-djqP3j9xjLaY',
+  FIREBASE_PROJECT_ID: 'logg-5c57b',
   // Hit sendes forespørsler om tilgang
   KONTAKT: 'romerike@dssn.no',
   TILGANG_ARK: 'Tilgang',
   MAKS_VENTENDE: 50, // stopper søppelforespørsler
-  // La stå tom når skriptet er opprettet inne i regnearket
-  // (Utvidelser -> Apps Script). Ellers: lim inn regnearkets ID.
+  // Har klubben allerede et regneark med treningslogg: lim inn ID-en
+  // (den lange koden i adressen mellom /d/ og /edit). Tom = settOpp lager et nytt.
   ARK_ID: '',
   KLUBB: 'Romerike Dynamiske Sportsskyttere',
   KORTNAVN: 'RDS',
@@ -34,6 +34,48 @@ const KOLONNER = {
   kaliber:      /^kaliber/i,
   antallSkudd:  /^(antall skudd|skudd)/i,
 };
+
+// Kjøres ÉN gang fra editoren. Lager fanene «Tilgang» og
+// «Godkjennere», og et registreringsskjema dersom regnearket ikke allerede har en treningslogg.
+function settOpp() {
+  const bok = hentBok_(true);
+  console.log('Regneark: ' + bok.getUrl());
+  if (!bok.getSheetByName(KONFIG.TILGANG_ARK)) {
+    const t = bok.insertSheet(KONFIG.TILGANG_ARK);
+    t.getRange(1, 1, 1, 5).setValues([['Google-konto', 'Navn', 'Status', 'Dato', 'Melding']]).setFontWeight('bold');
+    t.getRange('C2:C').setDataValidation(SpreadsheetApp.newDataValidation()
+      .requireValueInList([STATUS.SOKT, STATUS.GODKJENT, STATUS.AVVIST], true).build());
+    // Den som kjører oppsettet, får tilgang som første bruker.
+    t.getRange(2, 1, 1, 4).setValues([[Session.getEffectiveUser().getEmail(), 'Administrator', STATUS.GODKJENT, new Date()]]);
+    t.setFrozenRows(1);
+  }
+  if (!bok.getSheetByName(KONFIG.GODKJENNER_ARK)) {
+    const g = bok.insertSheet(KONFIG.GODKJENNER_ARK);
+    g.getRange(1, 1, 1, 4).setValues([['Rolle', 'Navn', 'Telefon', 'E-post']]).setFontWeight('bold');
+    g.getRange('C:C').setNumberFormat('@');
+    g.setFrozenRows(1);
+  }
+  if (finnLoggArk_(bok)) {
+    console.log('Fant eksisterende treningslogg. Nytt skjema er ikke laget.');
+    return;
+  }
+  const skjema = FormApp.create(KONFIG.KORTNAVN + ' – Organisert treningslogg');
+  const tekst = tittel => skjema.addTextItem().setTitle(tittel).setRequired(true);
+  skjema.addDateItem().setTitle('Dato for trening').setRequired(true);
+  tekst('Fornavn');
+  tekst('Etternavn');
+  skjema.addMultipleChoiceItem().setTitle('Treningsform').setRequired(true)
+    .setChoiceValues(['Organisert trening', 'Stevne', 'Kurs']).showOtherOption(true);
+  tekst('Ansvarlig skytebaneleder');
+  tekst('Skytebane');
+  skjema.addMultipleChoiceItem().setTitle('Våpen').setRequired(true)
+    .setChoiceValues(['Pistol', 'Revolver', 'PCC', 'Rifle', 'Hagle']);
+  tekst('Kaliber');
+  skjema.addTextItem().setTitle('Antall skudd').setRequired(true)
+    .setValidation(FormApp.createTextValidation().requireWholeNumber().build());
+  skjema.setDestination(FormApp.DestinationType.SPREADSHEET, bok.getId());
+  console.log('Skjema til medlemmene: ' + skjema.getPublishedUrl());
+}
 
 const STATUS = { SOKT: 'Søkt', GODKJENT: 'Godkjent', AVVIST: 'Avvist' };
 
@@ -160,50 +202,18 @@ function hentTreningsdata_(epost) {
   };
 }
 
-// Kjøres ÉN gang fra editoren. Lager fanene «Tilgang» og
-// «Godkjennere», og et registreringsskjema dersom regnearket ikke allerede har en treningslogg.
-function settOpp() {
-  const bok = hentBok_();
-  if (!bok.getSheetByName(KONFIG.TILGANG_ARK)) {
-    const t = bok.insertSheet(KONFIG.TILGANG_ARK);
-    t.getRange(1, 1, 1, 5).setValues([['Google-konto', 'Navn', 'Status', 'Dato', 'Melding']]).setFontWeight('bold');
-    t.getRange('C2:C').setDataValidation(SpreadsheetApp.newDataValidation()
-      .requireValueInList([STATUS.SOKT, STATUS.GODKJENT, STATUS.AVVIST], true).build());
-    // Den som kjører oppsettet, får tilgang som første bruker.
-    t.getRange(2, 1, 1, 4).setValues([[Session.getEffectiveUser().getEmail(), 'Administrator', STATUS.GODKJENT, new Date()]]);
-    t.setFrozenRows(1);
-  }
-  if (!bok.getSheetByName(KONFIG.GODKJENNER_ARK)) {
-    const g = bok.insertSheet(KONFIG.GODKJENNER_ARK);
-    g.getRange(1, 1, 1, 4).setValues([['Rolle', 'Navn', 'Telefon', 'E-post']]).setFontWeight('bold');
-    g.getRange('C:C').setNumberFormat('@');
-    g.setFrozenRows(1);
-  }
-  if (finnLoggArk_(bok)) {
-    console.log('Fant eksisterende treningslogg. Nytt skjema er ikke laget.');
-    return;
-  }
-  const skjema = FormApp.create(KONFIG.KORTNAVN + ' – Organisert treningslogg');
-  const tekst = tittel => skjema.addTextItem().setTitle(tittel).setRequired(true);
-  skjema.addDateItem().setTitle('Dato for trening').setRequired(true);
-  tekst('Fornavn');
-  tekst('Etternavn');
-  skjema.addMultipleChoiceItem().setTitle('Treningsform').setRequired(true)
-    .setChoiceValues(['Organisert trening', 'Stevne', 'Kurs']).showOtherOption(true);
-  tekst('Ansvarlig skytebaneleder');
-  tekst('Skytebane');
-  skjema.addMultipleChoiceItem().setTitle('Våpen').setRequired(true)
-    .setChoiceValues(['Pistol', 'Revolver', 'PCC', 'Rifle', 'Hagle']);
-  tekst('Kaliber');
-  skjema.addTextItem().setTitle('Antall skudd').setRequired(true)
-    .setValidation(FormApp.createTextValidation().requireWholeNumber().build());
-  skjema.setDestination(FormApp.DestinationType.SPREADSHEET, bok.getId());
-  console.log('Skjema til medlemmene: ' + skjema.getPublishedUrl());
-}
-
 // ── Hjelpere ──────────────────────────────────────────────────
-function hentBok_() {
-  return KONFIG.ARK_ID ? SpreadsheetApp.openById(KONFIG.ARK_ID) : SpreadsheetApp.getActiveSpreadsheet();
+function hentBok_(lagNytt) {
+  if (KONFIG.ARK_ID) return SpreadsheetApp.openById(KONFIG.ARK_ID);
+  const aktiv = SpreadsheetApp.getActiveSpreadsheet();
+  if (aktiv) return aktiv;
+  const lager = PropertiesService.getScriptProperties();
+  const id = lager.getProperty('ARK_ID');
+  if (id) return SpreadsheetApp.openById(id);
+  if (!lagNytt) throw new Error('Regneark mangler. Kjør settOpp.');
+  const ny = SpreadsheetApp.create(KONFIG.KORTNAVN + ' treningslogg');
+  lager.setProperty('ARK_ID', ny.getId());
+  return ny;
 }
 
 function finnKolonner_(overskrifter) {
