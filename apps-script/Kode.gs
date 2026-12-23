@@ -5,8 +5,8 @@
 // =============================================================
 
 const KONFIG = {
-  // Samme verdier som i config.js
-  FIREBASE_API_KEY: 'AIzaSyDTEfwH_ySy1rbS6RlVR8-djqP3j9xjLaY',
+  // Nettsidens config.js. Firebase-nøkkelen leses derfra, så den bare står ett sted.
+  CONFIG_URL: 'https://romerike-rds.github.io/logg/config.js',
   FIREBASE_PROJECT_ID: 'logg-5c57b',
   // Hit sendes forespørsler om tilgang
   KONTAKT: 'romerike@dssn.no',
@@ -105,7 +105,7 @@ function verifiser_(token) {
   const ugyldig = () => new Error('UGYLDIG_PALOGGING');
   if (typeof token !== 'string' || token.split('.').length !== 3) throw ugyldig();
   const res = UrlFetchApp.fetch(
-    'https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=' + encodeURIComponent(KONFIG.FIREBASE_API_KEY),
+    'https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=' + encodeURIComponent(hentNokkel_()),
     { method: 'post', contentType: 'application/json', payload: JSON.stringify({ idToken: token }), muteHttpExceptions: true });
   if (res.getResponseCode() !== 200) {
     console.warn('Firebase avviste påloggingen: ' + res.getContentText().slice(0, 300));
@@ -119,6 +119,18 @@ function verifiser_(token) {
       !krav.firebase || krav.firebase.sign_in_provider !== 'google.com' ||
       krav.email_verified !== true || !krav.email) throw ugyldig();
   return { epost: krav.email.toLowerCase() };
+}
+
+// Nøkkelen er ikke hemmelig. Prosjekt-ID-en står fast i KONFIG, så en
+// endret config.js kan ikke få pålogginger fra andre prosjekter godkjent.
+function hentNokkel_() {
+  const buffer = CacheService.getScriptCache();
+  const lagret = buffer.get('nokkel');
+  if (lagret) return lagret;
+  const treff = UrlFetchApp.fetch(KONFIG.CONFIG_URL).getContentText().match(/apiKey:\s*'([^']+)'/);
+  if (!treff) throw new Error('Fant ikke apiKey i config.js.');
+  buffer.put('nokkel', treff[1], 21600);
+  return treff[1];
 }
 
 function hentTilgangsArk_() {
