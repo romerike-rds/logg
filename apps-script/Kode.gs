@@ -8,7 +8,8 @@ const KONFIG = {
   // Nettsidens config.js. Firebase-nøkkelen leses derfra, så den bare står ett sted.
   CONFIG_URL: 'https://romerike-rds.github.io/logg/config.js',
   FIREBASE_PROJECT_ID: 'logg-5c57b',
-  // Hit sendes forespørsler om tilgang
+  NETTSIDE: 'https://romerike-rds.github.io/logg/',
+  // Hit sendes forespørsler om tilgang. Bare denne kontoen kan godkjenne andre.
   KONTAKT: 'romerike@dssn.no',
   // ID-en til treningsloggen ligger som skriptegenskapen LOGG_ID
   // (Prosjektinnstillinger), ikke her, fordi denne filen er offentlig.
@@ -88,6 +89,7 @@ function doPost(e) {
     if (inn.handling === 'sok') return svar_(sokOmTilgang_(bruker, inn.navn, inn.melding));
     const status = finnStatus_(hentTilgangsArk_(), bruker.epost).status;
     if (status !== STATUS.GODKJENT) return svar_({ feil: 'INGEN_TILGANG', status: status });
+    if (inn.handling === 'tilgang') return svar_(styrTilgang_(bruker, inn.konto, inn.nyStatus));
     return svar_(hentTreningsdata_(bruker.epost));
   } catch (err) {
     console.error(err);
@@ -169,13 +171,36 @@ function sokOmTilgang_(bruker, navn, melding) {
       replyTo: bruker.epost,
       subject: KONFIG.KORTNAVN + ' treningslogg: forespørsel om tilgang',
       body: 'Navn: ' + navnet + '\nGoogle-konto: ' + bruker.epost + '\nMelding: ' + (teksten || '-') +
-        '\n\nFor å gi tilgang: åpne fanen «' + KONFIG.TILGANG_ARK + '» og endre status til «' + STATUS.GODKJENT + '».\n' + hentBok_().getUrl(),
+        '\n\nFor å svare: logg inn med ' + KONFIG.KONTAKT + ' og trykk «Tilganger».\n' + KONFIG.NETTSIDE,
     });
   } catch (err) {
     console.error(err); // forespørselen ligger uansett i arket
     return { status: STATUS.SOKT, epostFeilet: true };
   }
   return { status: STATUS.SOKT };
+}
+
+// Viser tilgangslisten og endrer status. Bare for klubbens egen konto.
+function styrTilgang_(bruker, konto, nyStatus) {
+  if (bruker.epost !== KONFIG.KONTAKT) return { feil: 'INGEN_TILGANG' };
+  const lås = LockService.getScriptLock();
+  lås.waitLock(10000);
+  try {
+    const ark = hentTilgangsArk_();
+    const rader = ark.getDataRange().getValues();
+    const adr = r => String(r[0]).trim().toLowerCase();
+    if (konto) {
+      const i = rader.findIndex((r, n) => n > 0 && adr(r) === konto);
+      if (i < 1 || konto === KONFIG.KONTAKT || ![STATUS.GODKJENT, STATUS.AVVIST].includes(nyStatus)) return { feil: 'UGYLDIG_ENDRING' };
+      ark.getRange(i + 1, 3).setValue(nyStatus);
+      SpreadsheetApp.flush();
+      rader[i][2] = nyStatus;
+    }
+    return { tilganger: rader.slice(1).filter(r => r[0] && adr(r) !== KONFIG.KONTAKT)
+      .map(r => ({ konto: adr(r), navn: String(r[1]), status: String(r[2]).trim(), melding: String(r[4] || '') })) };
+  } finally {
+    lås.releaseLock();
+  }
 }
 
 function hentTreningsdata_(epost) {
@@ -210,6 +235,7 @@ function hentTreningsdata_(epost) {
     klubb: KONFIG.KLUBB,
     kortnavn: KONFIG.KORTNAVN,
     bruker: epost,
+    admin: epost === KONFIG.KONTAKT,
     godkjennere: hentGodkjennere_(bok),
     kolonner: Object.keys(idx),
     rader: rader,

@@ -30,8 +30,6 @@ Ved senere endringer i `Kode.gs`: **Distribuer → Administrer distribusjoner �
 **Settings → Pages → Deploy from a branch → main / (root)**.
 
 ## Gi og fjerne tilgang
-Forespørsler sendes til romerike@dssn.no og legges i fanen «Tilgang». Endre status til
-**Godkjent** for å slippe noen inn, eller **Avvist** for å stenge dem ute.
-Ikke del selve regnearket med andre enn dem som skal administrere det.
-
-Siden ligger på https://romerike-rds.github.io/logg/
+Forespørsler sendes til romerike@dssn.no. Logg inn på nettsiden med den kontoen, trykk **Tilganger**
+og velg **Godkjenn**, **Avvis** eller **Fjern tilgang**. Bare klubbens konto (`KONTAKT` i `Kode.gs`)
+har knappen, og tjeneren avviser alle andre. Listen ligger i fanen «Tilgang» i regnearket.

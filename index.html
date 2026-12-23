@@ -45,9 +45,9 @@ dialog small { color:var(--dempet); }
 .kort img { height:150px; } .kort h1 { font-size:1.3rem; margin-top:14px; } .kort p { color:var(--dempet); }
 .kort button { width:100%; margin-top:12px; } #logginn { margin-top:24px; }
 #melding { margin-top:16px; color:var(--blekk) !important; } #melding.feil { color:#9c2f12 !important; }
-#loggut { white-space:nowrap; min-height:36px; margin-left:12px; padding:4px 12px; }
+#tknapp,#loggut { white-space:nowrap; min-height:36px; margin-left:12px; padding:4px 12px; }
 @media (max-width:760px) {
-  header { padding:12px 16px; gap:12px; } #logo img { height:60px; } h1 { font-size:1rem; } #epost { display:none; } #loggut { margin-left:0; }
+  header { padding:12px 16px; gap:12px; } #logo img { height:60px; } h1 { font-size:1rem; } #epost { display:none; } #bruker { display:flex; flex-direction:column; gap:6px; } #tknapp,#loggut { margin-left:0; }
   main { padding:14px; }
   thead { display:none; } table,tbody,tr,td { display:block; }
   tr { border-bottom:2px solid var(--linje); padding:10px 0; }
@@ -55,6 +55,8 @@ dialog small { color:var(--dempet); }
   td::before { content:attr(data-navn); flex:0 0 40%; color:var(--dempet); }
   td.tom { display:block; } td.tom::before { content:none; }
 }
+.person { border-top:1px solid var(--linje); padding:14px 0; overflow-wrap:anywhere; } .person p { font-size:.88rem; color:var(--dempet); } .person .rad { margin-top:10px; justify-content:flex-start; }
+#tliste { margin-top:14px; }
 </style>
 </head>
 <body>
@@ -78,7 +80,7 @@ dialog small { color:var(--dempet); }
 <header>
   <div id="logo">RDS</div>
   <div><h1 id="klubb">Romerike Dynamiske Sportsskyttere</h1><p>Organisert treningslogg</p></div>
-  <span id="bruker"><span id="epost"></span><button id="loggut">Logg ut</button></span>
+  <span id="bruker"><span id="epost"></span><button id="tknapp" hidden>Tilganger</button><button id="loggut">Logg ut</button></span>
 </header>
 <main>
   <section class="panel">
@@ -121,6 +123,13 @@ dialog small { color:var(--dempet); }
   <div class="rad"><button id="avbryt">Avbryt</button><button id="lag" class="hoved">Lag PDF</button></div>
 </dialog>
 
+<dialog id="tdialog" aria-labelledby="ttittel">
+  <h2 id="ttittel">Tilganger</h2>
+  <p id="tinfo" role="status"></p>
+  <div id="tliste"></div>
+  <div class="rad"><button id="tlukk">Lukk</button></div>
+</dialog>
+
 <script type="module">
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js';
 import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, deleteUser, onAuthStateChanged, setPersistence, browserSessionPersistence }
@@ -156,6 +165,8 @@ function motta(svar) {
   data = svar;
   $('klubb').textContent = data.klubb;
   $('epost').textContent = data.bruker;
+  $('tknapp').hidden = !data.admin;
+  if (data.admin) tilgang().catch(console.error);
   synlige = FELT.filter(([f]) => f === 'dato' || !data.kolonner || data.kolonner.includes(f));
   tegnHode();
   const har = f => synlige.some(k => k[0] === f);
@@ -326,6 +337,39 @@ $('ssend').onclick = () => {
     else si(svar.status === 'Søkt' ? 'Forespørselen er registrert. Du kan logge inn når klubben har godkjent den.' : AVVIST, svar.status !== 'Søkt');
   });
 };
+
+// ── Tilganger (vises bare for klubbens konto; tjeneren kontrollerer det samme) ──
+async function tilgang(endring) {
+  const svar = await kall(auth.currentUser, { handling:'tilgang', ...endring });
+  if (!svar.tilganger) throw new Error(svar.feil);
+  const liste = svar.tilganger.sort((a, b) => (b.status === 'Søkt') - (a.status === 'Søkt') || a.navn.localeCompare(b.navn, 'no'));
+  const nye = liste.filter(p => p.status === 'Søkt').length;
+  $('tknapp').textContent = 'Tilganger' + (nye ? ' (' + nye + ')' : '');
+  $('tinfo').textContent = !liste.length ? 'Ingen har bedt om tilgang ennå.' : nye ? nye + ' venter på svar.' : 'Ingen venter på svar.';
+  $('tliste').replaceChildren(...liste.map(p => {
+    const boks = document.createElement('div'), rad = document.createElement('div'); boks.className = 'person'; rad.className = 'rad';
+    const linje = (tag, t) => { const e = document.createElement(tag); e.textContent = t; boks.append(e); };
+    linje('strong', p.navn || p.konto); linje('p', p.konto);
+    if (p.melding) linje('p', '«' + p.melding + '»');
+    linje('p', 'Status: ' + p.status);
+    const knapp = (t, nyStatus, hoved) => { const b = document.createElement('button'); b.textContent = t; if (hoved) b.className = 'hoved'; b.onclick = () => endre(p, nyStatus); rad.append(b); };
+    if (p.status !== 'Godkjent') knapp('Godkjenn', 'Godkjent', true);
+    if (p.status !== 'Avvist') knapp(p.status === 'Godkjent' ? 'Fjern tilgang' : 'Avvis', 'Avvist');
+    boks.append(rad); return boks;
+  }));
+}
+async function endre(p, nyStatus) {
+  $('tliste').querySelectorAll('button').forEach(b => b.disabled = true);
+  $('tinfo').textContent = 'Lagrer …';
+  try { await tilgang({ konto:p.konto, nyStatus }); }
+  catch (e) { console.error(e); $('tliste').querySelectorAll('button').forEach(b => b.disabled = false); $('tinfo').textContent = 'Endringen ble ikke lagret. Prøv igjen.'; }
+}
+$('tknapp').onclick = () => {
+  $('tdialog').showModal(); $('tinfo').textContent = 'Henter listen …';
+  tilgang().catch(e => { console.error(e); $('tinfo').textContent = 'Kunne ikke hente listen. Prøv igjen.'; });
+};
+$('tlukk').onclick = () => $('tdialog').close();
+
 $('loggut').onclick = async () => { await signOut(auth); location.reload(); }; // tømmer også dataene fra siden
 
 if ([...Object.values(firebaseConfig), APPS_SCRIPT_URL].includes('LIM_INN')) {
