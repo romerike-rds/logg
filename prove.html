@@ -60,7 +60,8 @@ dialog small { color:var(--dempet); }
 #tliste,#sliste { margin-top:14px; }
 .valg { margin-top:18px; display:grid; gap:4px; } .valg button { width:100%; } .valg small { margin-bottom:10px; } #binfo { margin-top:10px; } #binfo.feil { color:#9c2f12; }
 #ordre { border-left:4px solid var(--aksent); } #ordre .rad { margin-top:12px; }
-#tegn { display:block; width:100%; height:150px; border:1px solid var(--linje); border-radius:6px; background:#fff; touch-action:none; } #tegnboks { margin-top:12px; }
+#tegn { display:block; width:100%; height:150px; border:1px solid var(--linje); border-radius:6px; background:#fff; touch-action:none; } #tegnboks { margin-top:12px; } #tvisk { margin-top:8px; }
+.par { display:flex; gap:10px; margin-top:20px; } .par button { flex:1; padding-left:8px; padding-right:8px; }
 #sgknapp { white-space:nowrap; min-height:36px; margin-left:12px; padding:4px 12px; }
 @media (max-width:760px) { #sgknapp { margin-left:0; } }
 </style>
@@ -137,16 +138,17 @@ dialog small { color:var(--dempet); }
 
 <dialog id="dialog" aria-labelledby="dtittel">
   <h2 id="dtittel">Last ned PDF</h2>
-  <label id="gvelg">Godkjenner<select id="godkjenner"><option value="">Velg godkjenner</option></select></label>
+  <label id="gvelg">Underskriver<select id="godkjenner"><option value="">Velg underskriver</option></select></label>
   <label>Navn<input id="gnavn"></label>
   <label>Rolle<input id="grolle"></label>
   <label>Telefon<input id="gtlf" type="tel"></label>
   <label>E-post<input id="gepost" type="email"></label>
   <label>Dato<input id="gdato" type="date"></label>
-  <div id="tegnboks" hidden><span>Skriv signaturen din med fingeren</span><canvas id="tegn" aria-label="Signaturfelt"></canvas><button id="tvisk" type="button">Visk ut</button></div>
-  <label><span id="gbildetekst">Bilde av egen signatur (valgfritt)</span><input id="gbilde" type="file" accept="image/png,image/jpeg,image/webp"></label>
+  <div id="tegnboks"><span id="tegntekst">Skriv signaturen med fingeren (valgfritt)</span><canvas id="tegn" aria-label="Signaturfelt"></canvas><button id="tvisk" type="button">Visk ut</button></div>
+  <label><span id="gbildetekst">Eller velg et bilde av signaturen</span><input id="gbilde" type="file" accept="image/png,image/jpeg,image/webp"></label>
   <small>Bildet brukes bare i denne PDF-en og lagres ikke.</small>
-  <div class="rad"><button id="avbryt">Avbryt</button><button id="lag" class="hoved">Lag PDF</button></div>
+  <div class="par"><button id="lag">Lag PDF</button><button id="sendpdf" class="hoved">Send på e-post</button></div>
+  <div class="rad" style="margin-top:10px"><button id="avbryt">Avbryt</button></div>
 </dialog>
 
 <dialog id="sgdialog" aria-labelledby="sgtittel">
@@ -251,10 +253,11 @@ document.querySelectorAll('#soknad button').forEach(b => b.onclick = () => settT
 $('nullstill').onclick = () => { ['navn','bane','vaapen'].forEach(id => $(id).value = ''); settType('alle'); };
 function aapnePdf() {
   $('gdato').value = iso(new Date());
-  $('dtittel').textContent = $('lag').textContent = ordre ? 'Signer og send' : 'Last ned PDF';
-  $('tegnboks').hidden = !ordre; $('gbildetekst').textContent = ordre ? 'Eller velg et bilde av signaturen' : 'Bilde av egen signatur (valgfritt)';
+  $('dtittel').textContent = ordre ? 'Signer og send' : 'PDF av loggen';
+  $('lag').hidden = !!ordre; $('sendpdf').textContent = ordre ? 'Signer og send' : 'Send på e-post';
+  $('tegntekst').textContent = 'Skriv signaturen med fingeren' + (ordre ? '' : ' (valgfritt)');
   $('dialog').showModal();
-  if (ordre) viskUt();
+  viskUt();
 }
 $('aapne').onclick = $('osend').onclick = aapnePdf;
 
@@ -270,7 +273,7 @@ $('avbryt').onclick = () => $('dialog').close();
 $('godkjenner').onchange = e => {
   const g = data.godkjennere[e.target.value] || { navn:'', rolle:'', tlf:'', epost:'' };
   $('gnavn').value = g.navn; $('grolle').value = g.rolle; $('gtlf').value = g.tlf; $('gepost').value = g.epost;
-  $('gbilde').value = ''; // signaturen skal aldri følge med over til en annen godkjenner
+  $('gbilde').value = ''; viskUt(); // signaturen skal aldri følge med over til en annen godkjenner
 };
 
 // Les bilde, gjør hvit bakgrunn gjennomsiktig.
@@ -292,12 +295,28 @@ async function signatur(fil) {
   } finally { URL.revokeObjectURL(url); }
 }
 
-$('lag').onclick = async () => {
-  if (!$('gnavn').value.trim()) { alert('Fyll inn navn på godkjenner.'); $('gnavn').focus(); return; }
+// Adressen hentes fra skjemaet på tjeneren og bekreftes før noe sendes.
+async function finnMottaker() {
+  const navn = [...new Set(vist.map(r => (r.fornavn + ' ' + r.etternavn).toLowerCase().replace(/\s+/g, ' ').trim()))];
+  const flere = 'Loggen inneholder flere skyttere. Skriv navnet på én skytter i feltet «Skytter» først.';
+  if (navn.length > 20) { alert(flere); return null; }
+  const svar = await kall(auth.currentUser, { handling:'sendLogg', navn, type });
+  if (svar.feil === 'FLERE_SKYTTERE') { alert(flere); return null; }
+  if (svar.feil === 'MANGLER_EPOST') { alert('Fant ingen e-postadresse i skjemaet for ' + navn.join(', ') + '. Bruk «Lag PDF».'); return null; }
+  if (!svar.epost) throw new Error(svar.feil);
+  return confirm('Sende loggen til ' + svar.epost + '?') ? { navn, type, epost:svar.epost } : null;
+}
+$('lag').onclick = () => lagPdf(false);
+$('sendpdf').onclick = () => lagPdf(true);
+async function lagPdf(send) {
+  if (!$('gnavn').value.trim()) { alert('Velg underskriver, eller fyll inn navnet.'); $('gnavn').focus(); return; }
   if (ordre && !strek && !$('gbilde').files.length) { alert('Skriv signaturen i feltet, eller velg et bilde av den.'); return; }
-  $('lag').disabled = true;
+  $('lag').disabled = $('sendpdf').disabled = true;
+  const tekst = $('sendpdf').textContent;
   try {
-    const fil = $('gbilde').files[0], sign = fil ? await signatur(fil) : ordre ? { png: flate.toDataURL('image/png'), b: flate.width, h: flate.height } : null;
+    let til = null;
+    if (send) { $('sendpdf').textContent = 'Sender …'; if (!ordre && !(til = await finnMottaker())) return; }
+    const fil = $('gbilde').files[0], sign = fil ? await signatur(fil) : strek ? { png: flate.toDataURL('image/png'), b: flate.width, h: flate.height } : null;
     const doc = new window.jspdf.jsPDF({ orientation:'landscape', unit:'mm', format:'a4' });
     const B = doc.internal.pageSize.getWidth(), H = doc.internal.pageSize.getHeight();
     if (LOGO) { const p = doc.getImageProperties(LOGO), k = Math.min(24/p.width, 24/p.height); doc.addImage(LOGO, 14, 8, p.width*k, p.height*k); }
@@ -321,16 +340,19 @@ $('lag').onclick = async () => {
       doc.text('Skrevet ut ' + new Date().toLocaleString('nb-NO'), 14, H-8);
       doc.text('Side ' + i + ' av ' + n, B-14, H-8, { align:'right' });
     }
-    if (ordre) {
-      $('lag').textContent = 'Sender …';
-      await svarOrdre(doc.output('datauristring').split(',')[1]);
+    if (send) {
+      const pdf = doc.output('datauristring').split(',')[1];
+      if (ordre) { await svarOrdre(pdf); return; }
+      const svar = await kall(auth.currentUser, { handling:'sendLogg', ...til, pdf });
+      if (!svar.ok) throw new Error(svar.feil);
+      $('dialog').close(); alert('Loggen er sendt til ' + til.epost + '.');
       return;
     }
     doc.save(data.kortnavn + '_treningslogg_' + iso(new Date()) + '.pdf');
     $('dialog').close();
-  } catch (e) { console.error(e); alert(ordre ? 'Loggen ble ikke sendt. Prøv igjen.' : 'PDF-en kunne ikke lages: ' + e.message); }
-  finally { $('lag').disabled = false; $('lag').textContent = ordre ? 'Signer og send' : 'Last ned PDF'; }
-};
+  } catch (e) { console.error(e); alert(send ? 'Loggen ble ikke sendt. Prøv igjen.' : 'PDF-en kunne ikke lages: ' + e.message); }
+  finally { $('lag').disabled = $('sendpdf').disabled = false; $('sendpdf').textContent = tekst; }
+}
 
 // ── Pålogging ─────────────────────────────────────────────────
 const si = (tekst, feil) => { $('melding').textContent = tekst; $('melding').className = feil ? 'feil' : ''; };
