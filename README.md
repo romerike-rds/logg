@@ -17,7 +17,7 @@ i fanen «Tilgang» i regnearket får hentet data. Kontrollen skjer på serveren
 
 ## 2. Apps Script (tjeneren)
 1. Åpne https://script.google.com/create med klubbens Google-konto.
-2. Lim inn hele `apps-script/Kode.gs`. Finnes det alt et regneark med treningslogg, fyll inn `ARK_ID`.
+2. Lim inn hele `apps-script/Kode.gs`. Finnes det alt et regneark med treningslogg, legg ID-en inn som skriptegenskapen `LOGG_ID` under **Prosjektinnstillinger**. Ikke skriv den i koden, for repoet er offentlig.
 3. Kjør `settOpp` og godkjenn tilgangene. Den lager regneark, faner og skjema, og viser lenkene i loggen.
 4. Fyll inn fanen «Godkjennere».
 5. **Distribuer → Ny distribusjon → Nettapp**. Kjør som: **Meg**. Tilgang: **Alle**.

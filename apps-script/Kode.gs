@@ -10,11 +10,10 @@ const KONFIG = {
   FIREBASE_PROJECT_ID: 'logg-5c57b',
   // Hit sendes forespørsler om tilgang
   KONTAKT: 'romerike@dssn.no',
+  // ID-en til treningsloggen ligger som skriptegenskapen LOGG_ID
+  // (Prosjektinnstillinger), ikke her, fordi denne filen er offentlig.
   TILGANG_ARK: 'Tilgang',
   MAKS_VENTENDE: 50, // stopper søppelforespørsler
-  // Har klubben allerede et regneark med treningslogg: lim inn ID-en
-  // (den lange koden i adressen mellom /d/ og /edit). Tom = settOpp lager et nytt.
-  ARK_ID: '',
   KLUBB: 'Romerike Dynamiske Sportsskyttere',
   KORTNAVN: 'RDS',
   TIDSSONE: 'Europe/Oslo',
@@ -31,8 +30,9 @@ const KOLONNER = {
   ansvarlig:    /^(ansvarlig|skytebaneleder|skyteleder|standplassleder)/i,
   bane:         /^(skytebane|bane)(?!leder)/i,
   vaapen:       /^(våpen|våpentype)/i,
-  kaliber:      /^kaliber/i,
+  kaliber:      /^(kaliber|ammunisjon)/i,
   antallSkudd:  /^(antall skudd|skudd)/i,
+  andreMomenter: /^andre momenter/i,
 };
 
 // Kjøres ÉN gang fra editoren. Lager fanene «Tilgang» og
@@ -55,7 +55,7 @@ function settOpp() {
     g.getRange('C:C').setNumberFormat('@');
     g.setFrozenRows(1);
   }
-  if (finnLoggArk_(bok)) {
+  if (finnLoggArk_(hentLoggBok_())) {
     console.log('Fant eksisterende treningslogg. Nytt skjema er ikke laget.');
     return;
   }
@@ -180,7 +180,7 @@ function sokOmTilgang_(bruker, navn, melding) {
 
 function hentTreningsdata_(epost) {
   const bok = hentBok_();
-  const ark = finnLoggArk_(bok);
+  const ark = finnLoggArk_(hentLoggBok_());
   if (!ark) {
     throw new Error('Fant ingen fane med kolonnene Tidsmerke, Fornavn og Etternavn.');
   }
@@ -201,6 +201,7 @@ function hentTreningsdata_(epost) {
         vaapen:       felt('vaapen'),
         kaliber:      felt('kaliber'),
         antallSkudd:  felt('antallSkudd'),
+        andreMomenter: felt('andreMomenter'),
       };
     })
     .sort((a, b) => b.dato.localeCompare(a.dato));
@@ -210,13 +211,20 @@ function hentTreningsdata_(epost) {
     kortnavn: KONFIG.KORTNAVN,
     bruker: epost,
     godkjennere: hentGodkjennere_(bok),
+    kolonner: Object.keys(idx),
     rader: rader,
   };
 }
 
 // ── Hjelpere ──────────────────────────────────────────────────
+// Treningsloggen kan ligge i et eget regneark. Tilgang og godkjennere
+// ligger alltid i skriptets eget, så de som fører loggen, ikke styrer tilgangen.
+function hentLoggBok_() {
+  const id = PropertiesService.getScriptProperties().getProperty('LOGG_ID');
+  return id ? SpreadsheetApp.openById(id) : hentBok_();
+}
+
 function hentBok_(lagNytt) {
-  if (KONFIG.ARK_ID) return SpreadsheetApp.openById(KONFIG.ARK_ID);
   const aktiv = SpreadsheetApp.getActiveSpreadsheet();
   if (aktiv) return aktiv;
   const lager = PropertiesService.getScriptProperties();
