@@ -301,7 +301,7 @@ async function finnMottaker() {
   const flere = 'Loggen inneholder flere skyttere. Skriv navnet på én skytter i feltet «Skytter» først.';
   if (navn.length > 20) { alert(flere); return null; }
   const svar = await kall(auth.currentUser, { handling:'sendLogg', navn, type });
-  if (svar.feil === 'FLERE_SKYTTERE') { alert(flere); return null; }
+  if (svar.feil === 'FLERE_SKYTTERE' || (svar.feil === 'MANGLER_EPOST' && navn.length > 1)) { alert(flere); return null; }
   if (svar.feil === 'MANGLER_EPOST') { alert('Fant ingen e-postadresse i skjemaet for ' + navn.join(', ') + '. Bruk «Lag PDF».'); return null; }
   if (!svar.epost) throw new Error(svar.feil);
   return confirm('Sende loggen til ' + svar.epost + '?') ? { navn, type, epost:svar.epost } : null;
